@@ -47,6 +47,12 @@ test('initial snapshot failure is distinguished from authentication failure',asy
  expect(error.mock.calls.flat().join('')).toContain('Account connected and credentials saved');
  expect(error.mock.calls.flat().join('')).toContain('miscrits:refresh');
 });
+test('a partial collection refresh is visible and exits unsuccessfully without hiding valid inventory',async()=>{
+ service.connect.mockResolvedValue({connected:true,refreshed:true,fetchedAt:'date',playerMiscritCount:2,
+  partial:true,failedComponents:['player-collections']});
+ await main();expect(process.exitCode).toBe(1);
+ expect(log.mock.calls.flat().join('')).toContain('player-collections');
+});
 test('Railway requires an explicitly opened interactive shell before prompting',async()=>{
  process.env.RAILWAY_ENVIRONMENT_ID='synthetic-environment';
  await expect(main()).rejects.toThrow('open-interactive-railway-ssh');

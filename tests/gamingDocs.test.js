@@ -38,6 +38,8 @@ test('public provider docs require no credentials or snapshot/upstream access', 
         'MISCRITS_ACCOUNT_ID is optional', 'startup-and-manual', 'miscrits:import-application-credential',
         'miscrits:connect:production', 'Guided account setup', 'MISCRITS_REFRESH_MINUTES',
         'elementIconUrl', 'iconUrl', 'accuracy_buff.png', 'Element and ability icons (3.11.0)',
+        'Collector missions (3.12.0)', 'completedCollectionIds', 'unresolvedCompletedCollectionIds',
+        'MISCRITS_COLLECTIONS_HOURS', 'lastAttemptSucceeded', 'definitionCatalog',
         'requestRefreshIntervalSeconds', 'refreshDue', 'startup-request-and-manual']) {
         expect(res.text).toContain(text);
       }

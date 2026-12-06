@@ -267,3 +267,8 @@ A missing canonical ID returns HTTP 404. Provider game IDs are not substitutes f
 When enabled, canonical game steam-3628960 advertises specializedResources with provider miscrits and basePath /custom/miscrits. Keep Steam playtime, achievements and activity authoritative; fetch the collection via the [Miscrits frontend handoff](frontend-miscrits-handoff.md).
 
 Miscrits custom data requests can trigger a shared background refresh every five minutes by default (configurable). Aggregate routes do not trigger this specialized refresh. See the Miscrits handoff for refreshDue, nextRefreshAt and cached-response behavior.
+
+From v3.12.0, `/custom/miscrits/collections` and `/custom/miscrits/player/collections`
+provide collector missions and authoritative completion. Inventory and mission
+progress expose shared refresh IDs and component timestamps. Keep tracker readiness
+separate from game completion; follow the [collector sync handoff](frontend-miscrits-handoff.md#collector-mission-sync-3120).

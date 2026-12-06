@@ -1,5 +1,18 @@
 # Changelog
 
+## 3.12.0 - 2026-12-06
+
+- Add authenticated Miscrits collector mission definitions and authoritative
+  completed/claimed IDs, including repeated requirements and unresolved IDs.
+- Refresh definitions on cache-version changes, TTL expiry and unknown completion
+  IDs. Preserve unknown rewards without guessing their meaning.
+- Extend the shared request refresh with independent inventory/definition/progress
+  outcomes, common cycle IDs and component timestamps. Preserve stale data on
+  partial failures and commit local outcomes together without claiming atomic game reads.
+- Reuse saved accounts, authentication, worker locking and persisted cooldowns.
+  Keep tracker advice and all gameplay writes outside the API.
+- Update public docs/llms.txt content and frontend reconciliation guidance.
+
 ## 3.11.0 - 2026-11-08
 
 - Add Miscrits elementIconUrl to catalog, owned, team and family rows, and

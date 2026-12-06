@@ -19,11 +19,16 @@ the read key or game credentials in browser code.
 | /custom/miscrits/player/team | Array: ordered active members, already included in the owned list |
 | /custom/miscrits/miscrits | Array: catalog definitions with evolutions and ordered abilities |
 | /custom/miscrits/miscrits/:miscritId | Object: one catalog family |
+| /custom/miscrits/collections | Array: collector mission definitions, required family quantities and rewards |
+| /custom/miscrits/player/collections | Object: completedCollectionIds, per-definition collections flags and unresolvedCompletedCollectionIds |
 | /custom/miscrits/player/snapshot | Object: sanitized source data for diagnostics, not required for normal rendering |
 
 Every response uses schemaVersion, provider, accountRef, canonicalGameId, status,
-fetchedAt, lastAttemptAt, catalog, interpretationVersion, refreshMode,
+fetchedAt, lastAttemptAt, interpretationVersion, refreshMode,
 requestRefreshIntervalSeconds, nextRefreshAt, refreshDue and data.
+Inventory routes include the species catalog metadata; collector routes include
+definitionCatalog instead. Version 3.12.0 adds refreshId, lastAttemptSucceeded and
+sync component metadata without changing existing inventory data shapes.
 Read status before treating an empty list as zero ownership. HTTP 503 means
 unavailable/pending/disabled, 401 means invalid authentication, 404 unknown ID,
 400 invalid ID or unsupported parameters. Stale responses retain the last
@@ -63,7 +68,87 @@ start background recovery. Keep the unavailable state and retry later. An
 unconnected account needs operator setup; requests do not connect it.
 Health/docs and aggregate endpoints never trigger Miscrits refresh. Fetch at least
 one /custom/miscrits data route when rendering the collection page. The backend
-continues to fetch get_player as a whole, not once per individual creature.
+continues to fetch get_player as a whole, not once per individual creature, and
+reads get_player_collections within the same shared cycle.
+
+## Collector mission sync (3.12.0)
+
+These are one-time collector missions, separate from the daily collector quest.
+Use the two new endpoints through your backend with the existing X-API-Key.
+Definitions and completion come from the game, never from owned-species guesses.
+
+Definition data example:
+
+```json
+[{
+  "collectionId": 1,
+  "name": "The Original Three",
+  "requirements": [{"miscritId": 1, "quantity": 1}, {"miscritId": 2, "quantity": 1}, {"miscritId": 3, "quantity": 1}],
+  "reward": {"type": "currency", "id": "platinum", "quantity": 10}
+}]
+```
+
+Completion data example (illustrative):
+
+```json
+{
+  "completedCollectionIds": [1, 999],
+  "collections": [{"collectionId": 1, "completed": true}, {"collectionId": 2, "completed": false}],
+  "unresolvedCompletedCollectionIds": [999]
+}
+```
+
+Both responses include `definitionCatalog: {hash, version, fetchedAt, checkedAt}`
+in the envelope. Compare hash before joining separately fetched responses.
+Preserve quantities for repeated requirements and all unknown IDs/reward types.
+Join requirements.miscritId to the species catalog, not playerMiscritId.
+The game exposes claimed/completed IDs only: no partial submission progress or
+separate claimable state is provided. A false completed flag means absent from
+the saved game's completion list, not unready or missing owned copies.
+
+For syncing your saved tracker state:
+
+1. Read `sync.components.collectionProgress`. Replace saved game completion only
+   when its status is ready, lastAttemptSucceeded is true, and its non-null
+   refreshId identifies a successful observation not already applied.
+2. Store the exact completedCollectionIds, including unresolved IDs. A validated
+   empty list clears the game-derived list. HTTP 503/missing data, malformed data
+   and stale/failed progress must never clear it.
+3. Persist fetchedAt and refreshId, reject older responses and serialize sync
+   writes. UUIDs are opaque. Equal timestamps with different IDs require a
+   re-fetch, not lexical UUID ordering. Repeated IDs need no list rewrite.
+4. Keep manual overrides separately with their own provenance. Do not overwrite
+   manual choices or blend them into the authoritative game list on every sync.
+5. If only definitions failed, fresh completion IDs are still usable. The response
+   is overall stale, but collectionProgress can be ready. If definitions have never
+   loaded, definitionCatalog and data.collections are null and every completed ID
+   is unresolved. Keep those IDs for a later successful definitions fetch.
+
+The shared `sync` object contains the latest finished refreshId, startedAt,
+finishedAt, atomic:false and components.inventory, collectionDefinitions and
+collectionProgress. Each component has status, fetchedAt, refreshId,
+lastAttemptAt and lastAttemptSucceeded. A failed component retains its last good
+data and successful ID/time; peers can update. Missing completion produces 503
+without data, whereas successful empty completion produces 200 with [].
+
+To recompute readiness, require ready inventory and completion with matching
+non-null refreshIds. If your separate responses straddled a refresh, re-fetch the
+older one with bounded retries. Matching IDs mean one cycle, not an atomic game
+snapshot. Definitions may have an older ID while still current after a successful
+version check. Definition TTL defaults to 24 hours, but version changes and unknown
+completed IDs trigger earlier fetches. No caller refresh scheduler is required.
+
+Keeper and submission advice remain tracker policy: retain the highest-level
+copy (rating breaks ties), retain a level-20-or-higher keeper, protect party and
+favourites, and reserve distinct extra individuals across missions. Treat eligible
+level-1 extras as candidates; higher-level extras need retraining consideration
+before recommending another catch. Do not mark multiple missions simultaneously
+ready using the same individual. None of this changes game completion flags.
+
+No website changes or game writes are included in the API release. Existing API
+credentials and stored account connection remain valid; no reconnect is needed.
+See the [API guide](miscrits.md#collector-missions-3120) for full metadata and
+partial-failure examples. Public docs and llms.txt carry the same contract.
 
 ## Owned individual example
 

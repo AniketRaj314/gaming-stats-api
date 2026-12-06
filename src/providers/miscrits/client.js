@@ -36,19 +36,28 @@ function createClient({ transport = request } = {}) {
   const post = async (path, authorization, data) => json(await transport(origin + path, {
     method: 'POST', headers: { Authorization: authorization, 'Content-Type': 'application/json' }, body: JSON.stringify(data),
   }));
+  // Private helper with fixed public methods; never expose arbitrary RPC forwarding.
+  const rpc = async (name, token, isValid, errorCode) => {
+    const outer = await post('/v2/rpc/' + name, 'Bearer ' + token, JSON.stringify({}));
+    try {
+      const payload = JSON.parse(outer.payload);
+      if (payload.success !== true || typeof payload.data !== 'string') throw new Error('application');
+      const data = JSON.parse(payload.data);
+      if (!isValid(data)) throw new Error('shape');
+      return data;
+    } catch { throw new ProviderError(errorCode, 'miscrits'); }
+  };
   return {
     login: credentials => post('/v2/account/authenticate/email?create=false&username=' + encodeURIComponent(credentials.username),
       'Basic ' + credentials.applicationCredential, { email: '', password: credentials.password }),
     refresh: (credentials, token) => post('/v2/account/session/refresh', 'Basic ' + credentials.applicationCredential, { token }),
-    async player(token) {
-      const outer = await post('/v2/rpc/get_player', 'Bearer ' + token, JSON.stringify({}));
-      try {
-        const payload = JSON.parse(outer.payload);
-        if (payload.success !== true) throw new Error('application');
-        const data = typeof payload.data === 'string' ? JSON.parse(payload.data) : null;
-        if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('shape');
-        return data;
-      } catch { throw new ProviderError('invalid-player-payload', 'miscrits'); }
+    player: token => rpc('get_player', token, data => data && typeof data === 'object' && !Array.isArray(data), 'invalid-player-payload'),
+    collections: token => rpc('get_collections', token, Array.isArray, 'invalid-collections-payload'),
+    playerCollections: token => rpc('get_player_collections', token, Array.isArray, 'invalid-player-collections-payload'),
+    async collectionVersion() {
+      const data = json(await transport('https://cdn.worldofmiscrits.com/cache.json'));
+      const version = data?.['collections.json'];
+      return Number.isSafeInteger(version) && version >= 0 ? version : null;
     },
     async catalog(previous, force = false) {
       const headers = !force && previous?.etag ? { 'If-None-Match': previous.etag } : {};

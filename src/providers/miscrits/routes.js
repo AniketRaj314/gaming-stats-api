@@ -8,14 +8,14 @@ function createMiscritsRouter({ service, auth, unavailableStatus = 'disabled' })
     catch { return res.status(503).json({ version, provider: 'miscrits', status: 'unavailable' }); }
   });
   router.use(auth);
-  const route = (path, fn) => router.get(path, (req,res) => {
+  const route = (path, fn, resource = 'core') => router.get(path, (req,res) => {
     if (Object.keys(req.query).length || (req.body && Object.keys(req.body).length)) return res.status(400).json({ error: 'No query or body parameters supported' });
     if (req.params.id && (!/^[1-9][0-9]*$/.test(req.params.id) || !Number.isSafeInteger(Number(req.params.id)))) {
       return res.status(400).json({ error: 'Invalid identifier' });
     }
     try {
       if (!service) return res.status(503).json({ provider: 'miscrits', status: unavailableStatus });
-      const { data, ...envelope } = service.read();
+      const { data, ...envelope } = service.read(resource);
       if (!data) {
         service.refreshIfDue?.();
         return res.status(503).json(envelope);
@@ -27,6 +27,8 @@ function createMiscritsRouter({ service, auth, unavailableStatus = 'disabled' })
     } catch { return res.status(503).json({ provider: 'miscrits', status: 'unavailable' }); }
   });
   route('/player', d => d.player);
+  route('/collections', d => d.definitions, 'collections');
+  route('/player/collections', d => d, 'player-collections');
   route('/player/snapshot', d => d.snapshot);
   route('/player/miscrits', d => d.miscrits);
   route('/player/miscrits/families', d => d.families);
