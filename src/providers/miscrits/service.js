@@ -1,4 +1,6 @@
 const normalize = require('./normalize');
+const collections = require('./collections');
+const { randomUUID } = require('node:crypto');
 const { withSnapshotIcons } = require('./icons');
 const { ProviderError, safeError } = require('../../shared/providerError');
 const fail = code => { throw new ProviderError(code, 'miscrits'); };
@@ -10,6 +12,7 @@ function expiry(token) {
 }
 function createService({ store, client, settings, now = Date.now, report = () => {} }) {
   const refreshMs = settings.refreshMs ?? 300000;
+  const collectionsMs = settings.collectionsMs ?? 86400000;
   let backgroundRefresh = null;
   function nextRequestRefresh(state, snapshot) {
     if (!refreshMs || state.status !== 'connected' || !acceptsAccount(state.accountId)) return null;
@@ -48,17 +51,20 @@ function createService({ store, client, settings, now = Date.now, report = () =>
     store.saveRotated(next, state.generation, state.version);
     return next;
   }
-  async function getPlayer(session) {
+  async function authenticated(method) {
+    let session = store.session();
+    if (!session) fail('run-miscrits-connect-first');
+    checkBinding(session);
     const rotated = expiry(session.token) <= now() + 60000;
     if (rotated) session = await rotate(session);
     let raw;
-    try { raw = await client.player(session.token); }
+    try { raw = await client[method](session.token); }
     catch (error) {
       if (error.code !== 'http-401' || rotated) throw error;
       session = await rotate(session);
-      raw = await client.player(session.token);
+      raw = await client[method](session.token);
     }
-    verify(raw, session.credentials, session.accountId);
+    if (method === 'player') verify(raw, session.credentials, session.accountId);
     return raw;
   }
   async function connectUnlocked(credentials) {
@@ -77,14 +83,13 @@ function createService({ store, client, settings, now = Date.now, report = () =>
       const raw = await connectUnlocked(credentials);
       if (!refresh) return { connected: true };
       const state = store.state();
-      try { return { connected: true, refreshed: true, ...await publish(raw, state) }; }
+      try { return { connected: true, refreshed: true, ...await refreshCycle(state, raw) }; }
       catch (error) {
-        store.fail('core', state.generation, 'refresh-failed', now(), 0);
         return { connected: true, refreshed: false, error: safeError(error) };
       }
     });
   }
-  async function publish(raw, state) {
+  async function prepareCore(raw, refreshId, fetchedAt) {
     let cached = store.getCatalog(['species']).get('species')?.payload;
     if (!cached || now() - cached.checkedAt >= settings.catalogMs) {
       cached = { ...await client.catalog(cached), key: 'species' };
@@ -95,13 +100,66 @@ function createService({ store, client, settings, now = Date.now, report = () =>
       species = normalize.catalog(cached.rows);
     }
     const data = normalize.player(raw, species);
-    const fetchedAt = new Date(now()).toISOString();
     const payload = { ...data, species, families: normalize.families(species, data.miscrits),
-      fetchedAt, interpretationVersion: 1,
+      fetchedAt, refreshId, interpretationVersion: 1,
       catalog: { hash: cached.hash, version: cached.version, fetchedAt: cached.fetchedAt } };
-    store.putCatalog([cached], now());
-    store.publish('core', payload, state.generation, now(), 0);
-    return { ok: true, fetchedAt, playerMiscritCount: data.miscrits.length };
+    return { payload, catalog: cached };
+  }
+  async function prepareDefinitions(refreshId, force) {
+    const previous = store.get('collections')?.payload;
+    let version = null;
+    try { version = await client.collectionVersion(); }
+    catch { /* A direct validated RPC read can still provide definitions without a marker. */ }
+    if (previous && !force && version !== null && version === previous.definitionCatalog.version
+      && now() - Date.parse(previous.fetchedAt) < collectionsMs) {
+      return { ...previous, definitionCatalog: { ...previous.definitionCatalog, checkedAt: new Date(now()).toISOString() } };
+    }
+    const rows = await authenticated('collections');
+    const definitions = collections.definitions(rows);
+    const fetchedAt = new Date(now()).toISOString();
+    return { definitions, fetchedAt, refreshId, interpretationVersion: 1,
+      definitionCatalog: { hash: collections.definitionHash(rows), version, fetchedAt, checkedAt: fetchedAt } };
+  }
+  async function refreshCycle(state, connectedRaw) {
+    const refreshId = randomUUID(), startedAt = new Date(now()).toISOString();
+    const outcomes = {};
+    let raw, inventoryFetchedAt, catalog;
+    try {
+      raw = connectedRaw ?? await authenticated('player');
+      inventoryFetchedAt = new Date(now()).toISOString();
+    } catch (error) { outcomes.core = { error }; }
+    // Never proceed with additional account reads after an identity/authentication failure.
+    const fatal = ['account-mismatch', 'http-401', 'run-miscrits-connect-first', 'connection-changed',
+      'credential-integrity-failed', 'invalid-session'].includes(outcomes.core?.error.code);
+    try {
+      if (fatal) throw outcomes.core.error;
+      const ids = collections.completionIds(await authenticated('playerCollections'));
+      outcomes['player-collections'] = { payload: { completedCollectionIds: ids, refreshId,
+        fetchedAt: new Date(now()).toISOString(), interpretationVersion: 1 } };
+    } catch (error) { outcomes['player-collections'] = { error }; }
+    try {
+      if (fatal) throw outcomes.core.error;
+      const known = new Set(store.get('collections')?.payload?.definitions.map(row => row.collectionId));
+      const force = outcomes['player-collections'].payload?.completedCollectionIds.some(id => !known.has(id));
+      outcomes.collections = { payload: await prepareDefinitions(refreshId, force) };
+    } catch (error) { outcomes.collections = { error }; }
+    if (!outcomes.core) {
+      try {
+        const prepared = await prepareCore(raw, refreshId, inventoryFetchedAt);
+        outcomes.core = { payload: prepared.payload };
+        catalog = prepared.catalog;
+      } catch (error) { outcomes.core = { error }; }
+    }
+    store.publishRefresh(outcomes, state.generation, { refreshId, startedAt, finished: now() }, catalog);
+    for (const [resource, outcome] of Object.entries(outcomes)) {
+      if (resource !== 'core' && outcome.error) {
+        try { report(resource + ':' + safeError(outcome.error)); } catch { /* Reporting must not invalidate saved data. */ }
+      }
+    }
+    if (outcomes.core.error) throw outcomes.core.error;
+    const failedComponents = Object.entries(outcomes).filter(([, result]) => result.error).map(([name]) => name);
+    return { ok: failedComponents.length === 0, partial: failedComponents.length > 0, failedComponents,
+      refreshId, fetchedAt: inventoryFetchedAt, playerMiscritCount: outcomes.core.payload.miscrits.length };
   }
   async function run({ onlyIfDue = false } = {}) {
     return store.withLock(async () => {
@@ -109,23 +167,18 @@ function createService({ store, client, settings, now = Date.now, report = () =>
       if (onlyIfDue) {
         // Recheck under the shared worker lock: another process may have just
         // refreshed the snapshot after the request decided it was due.
-        const next = nextRequestRefresh(state, store.get('core'));
+        const next = nextRequestRefresh(state, store.get('refresh') || store.get('core'));
         if (next === null || next > now()) return { skipped: true };
       }
-      try {
-        const session = store.session();
-        if (!session) fail('run-miscrits-connect-first');
-        checkBinding(session);
-        return await publish(await getPlayer(session), state);
-      } catch (error) {
-        store.fail('core', state.generation, 'refresh-failed', now(), 0);
-        throw error;
-      }
+      const session = store.session();
+      if (!session) fail('run-miscrits-connect-first');
+      checkBinding(session);
+      return refreshCycle(state);
     });
   }
   function refreshIfDue() {
     if (backgroundRefresh) return backgroundRefresh;
-    const next = nextRequestRefresh(store.state(), store.get('core'));
+    const next = nextRequestRefresh(store.state(), store.get('refresh') || store.get('core'));
     if (next === null || next > now()) return Promise.resolve({ skipped: true });
     // Start after the cached HTTP response has been constructed. No timer polls
     // the upstream service when nobody requests data.
@@ -139,21 +192,42 @@ function createService({ store, client, settings, now = Date.now, report = () =>
       .finally(() => { backgroundRefresh = null; });
     return backgroundRefresh;
   }
-  function read() {
-    const state = store.state(), snapshot = store.get('core');
-    const next = nextRequestRefresh(state, snapshot);
+  function read(resource = 'core') {
+    const state = store.state(), observations = store.readRefresh();
+    const snapshot = observations[resource];
+    const next = nextRequestRefresh(state, observations.refresh || observations.core);
     const base = { schemaVersion: 1, provider: 'miscrits', accountRef: 'owner', canonicalGameId: 'steam-3628960',
       status: 'pending', fetchedAt: null, lastAttemptAt: snapshot ? new Date(snapshot.attempted).toISOString() : null,
       nextRefreshAt: next === null ? null : new Date(next).toISOString(),
       refreshMode: refreshMs ? 'startup-request-and-manual' : 'startup-and-manual',
       requestRefreshIntervalSeconds: refreshMs / 1000, refreshDue: next !== null && next <= now() };
     if (state.status !== 'connected' || !acceptsAccount(state.accountId)) return { ...base, status: 'unavailable' };
+    const valid = row => row?.generation === state.generation ? row : null;
+    const metadata = row => {
+      row = valid(row);
+      const available = Boolean(row?.payload);
+      return { status: !available ? (row?.failures ? 'unavailable' : 'pending')
+        : row.status !== 'ready' || now() - row.success >= settings.staleMs ? 'stale' : 'ready',
+      fetchedAt: row?.payload?.fetchedAt ?? null, refreshId: row?.payload?.refreshId ?? null,
+      lastAttemptAt: row ? new Date(row.attempted).toISOString() : null,
+      lastAttemptSucceeded: row ? row.status === 'ready' : null };
+    };
+    const components = { inventory: metadata(observations.core),
+      collectionDefinitions: metadata(observations.collections), collectionProgress: metadata(observations['player-collections']) };
+    const sync = { ...(valid(observations.refresh)?.payload ?? { refreshId: null, startedAt: null, finishedAt: null, atomic: false }), components };
+    const envelope = { ...base, ...metadata(snapshot), sync };
     if (!snapshot?.payload || snapshot.generation !== state.generation) {
-      return { ...base, status: snapshot?.generation === state.generation && snapshot.failures ? 'unavailable' : 'pending' };
+      return envelope;
     }
-    return { ...base, status: snapshot.status !== 'ready' || now() - snapshot.success >= settings.staleMs ? 'stale' : 'ready',
-      fetchedAt: snapshot.payload.fetchedAt, catalog: snapshot.payload.catalog,
-      interpretationVersion: snapshot.payload.interpretationVersion, data: withSnapshotIcons(snapshot.payload) };
+    const definitions = valid(observations.collections)?.payload;
+    let data = snapshot.payload;
+    if (resource === 'core') data = withSnapshotIcons(data);
+    if (resource === 'player-collections') {
+      data = collections.progress(data.completedCollectionIds, definitions);
+      if (components.collectionDefinitions.status !== 'ready') envelope.status = 'stale';
+    }
+    return { ...envelope, interpretationVersion: snapshot.payload.interpretationVersion,
+      ...(resource === 'core' ? { catalog: snapshot.payload.catalog } : { definitionCatalog: definitions?.definitionCatalog ?? null }), data };
   }
   return { connect, run, read, refreshIfDue,
     disconnect: () => store.withLock(async () => { store.disconnect(); return { disconnected: true, remoteRevoked: false }; }) };

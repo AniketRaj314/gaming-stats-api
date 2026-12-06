@@ -33,12 +33,20 @@ async function main() {
       }
       const result = await service.connect(credentials, { refresh: true });
       if (input) fs.unlinkSync(input);
-      if (result.refreshed) console.log(JSON.stringify({ connected: true, fetchedAt: result.fetchedAt, playerMiscritCount: result.playerMiscritCount }));
+      if (result.refreshed) {
+        console.log(JSON.stringify({ connected: true, fetchedAt: result.fetchedAt,
+          playerMiscritCount: result.playerMiscritCount, partial: result.partial, failedComponents: result.failedComponents }));
+        if (result.partial) process.exitCode = 1;
+      }
       else {
         console.error('Account connected and credentials saved, but the first snapshot failed (' + result.error + '). Run npm run miscrits:refresh to retry without reconnecting.');
         process.exitCode = 1;
       }
-    } else if (command === 'refresh') console.log(JSON.stringify(await service.run()));
+    } else if (command === 'refresh') {
+      const result = await service.run();
+      console.log(JSON.stringify(result));
+      if (!result.ok) process.exitCode = 1;
+    }
     else if (command === 'disconnect') console.log(JSON.stringify(await service.disconnect()));
     else { const { data, ...status } = service.read(); console.log(JSON.stringify({ connection: store.state().status, ...status })); }
   } finally { store.close(); }

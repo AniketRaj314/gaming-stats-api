@@ -27,3 +27,26 @@ test('catalog honors conditional requests and a forced unknown-ID refresh', asyn
   expect(transport.mock.calls[0][1].headers).toEqual({'If-None-Match':'etag'});
   expect(transport.mock.calls[1][1].headers).toEqual({});
 });
+test('exposes only fixed collection reads with nested RPC decoding and a public version marker', async () => {
+  const transport = jest.fn().mockResolvedValueOnce(response({ payload: JSON.stringify({ success: true, data: '[]' }) }))
+    .mockResolvedValueOnce(response({ payload: JSON.stringify({ success: true, data: '[1,2]' }) }))
+    .mockResolvedValueOnce(response({ 'collections.json': 14 }));
+  const client = createClient({ transport });
+  expect(await client.collections('access')).toEqual([]);
+  expect(await client.playerCollections('access')).toEqual([1, 2]);
+  expect(await client.collectionVersion()).toBe(14);
+  expect(transport.mock.calls.map(([url]) => url)).toEqual([
+    'https://worldofmiscrits.com/v2/rpc/get_collections',
+    'https://worldofmiscrits.com/v2/rpc/get_player_collections',
+    'https://cdn.worldofmiscrits.com/cache.json']);
+  for (const [, options] of transport.mock.calls.slice(0, 2)) {
+    expect(options).toMatchObject({ method: 'POST', body: '"{}"', headers: { Authorization: 'Bearer access' } });
+  }
+  expect(transport.mock.calls[2][1]).toBeUndefined();
+  expect(client).not.toHaveProperty('rpc');
+});
+test.each([{}, {success:false,data:'[]'}, {success:true,data:null}, {success:true,data:'null'},
+  {success:true,data:'{}'}, {success:true,data:'not-json'}])('does not turn invalid RPC data into empty completion %j', payload => {
+  const client = createClient({ transport: jest.fn().mockResolvedValue(response({ payload: JSON.stringify(payload) })) });
+  return expect(client.playerCollections('token')).rejects.toThrow('invalid-player-collections-payload');
+});

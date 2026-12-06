@@ -11,7 +11,7 @@ beforeEach(()=>{
  dir=fs.mkdtempSync(path.join(os.tmpdir(),'miscrits-test-'));
  store=new MiscritsStore(dir,Buffer.alloc(32,1));
  settings={accountId:'owner-id',catalogMs:86400000,staleMs:86400000};
- client={login:jest.fn().mockResolvedValue({token:jwt(now+7200000),refresh_token:jwt(now+86400000)}),
+ client={...f.collectionClient(),login:jest.fn().mockResolvedValue({token:jwt(now+7200000),refresh_token:jwt(now+86400000)}),
   refresh:jest.fn().mockResolvedValue({token:jwt(now+7200000),refresh_token:jwt(now+86400000)}),
   player:jest.fn().mockResolvedValue(f.player()),catalog:jest.fn().mockResolvedValue({rows:[f.species()],hash:'hash',
     etag:null,version:null,fetchedAt:new Date(now).toISOString(),checkedAt:now})};

@@ -1,11 +1,13 @@
 # Miscrits core API
 
-Version 3.11.0 provides a read-only custom integration at `/custom/miscrits`
+Version 3.12.0 provides a read-only custom integration at `/custom/miscrits`
 with configurable refresh on data requests (five minutes by default).
 It serves the configured owner's cached account data and the public species catalog.
 It does not automate gameplay. Core refresh calls `get_player` once in the normal
 case and joins owned species IDs to independently cached
 https://worldofmiscrits.com/miscrits.json.
+The shared refresh also reads `get_player_collections`, checks the public
+collection-definition version marker and reads `get_collections` when needed.
 
 ## Endpoints
 
@@ -23,6 +25,8 @@ Responses use `Cache-Control: private, no-store`.
 | /player/team | Normalized individuals in active team order |
 | /miscrits | Full cached species catalog with ordered abilities and evolution artwork |
 | /miscrits/:miscritId | One catalog family |
+| /collections | Collector mission definitions with requirement quantities and rewards |
+| /player/collections | Authoritative completed/claimed IDs, per-definition completion and unresolved completion IDs |
 | /health | Public integration status and package version, no account data |
 | /docs | Public human documentation |
 | /llms.txt | Public machine-readable documentation |
@@ -35,7 +39,9 @@ is legitimate, and is distinct from missing data.
 
 ## Response envelope
 
-Every successful data response has this shape (timestamps are illustrative):
+Existing inventory data responses retain this shape (timestamps are illustrative).
+Version 3.12.0 also adds refreshId, lastAttemptSucceeded and sync, described below.
+Collector endpoints use definitionCatalog in place of the species catalog field.
 
 ```json
 {
@@ -78,13 +84,13 @@ service after changing the variable.
 
 An authenticated, valid data request returns the current cached response
 immediately. If the last successful refresh or failed attempt is at least the
-configured interval old, one background refresh is queued. All eight data routes
-share one account snapshot and cooldown, so fetching player, team and collection
-together does not cause separate upstream reads. A shared worker lock and an
+configured interval old, one background refresh is queued. All ten data routes
+share one refresh cycle and cooldown, so fetching inventory and missions
+together does not duplicate upstream reads. A shared worker lock and an
 eligibility check inside that lock prevent duplicate work across processes using
 the same storage. A queued job is skipped if another worker already refreshed.
 
-A failed refresh retains the last good snapshot and its original fetchedAt,
+A failed component retains its last good snapshot and original fetchedAt,
 marks it stale, and waits the same configured interval before another request
 can retry. Attempt timestamps are persisted, so the request cooldown survives a
 process restart. Explicit startup and manual refreshes bypass this cooldown.
@@ -118,8 +124,173 @@ Envelope fields:
 The existing MISCRITS_STALE_HOURS threshold (default 24) controls the age-based
 stale label, independently of request refresh. A response can be ready and
 refreshDue=true between five minutes and that threshold. Any failed refresh
-marks the saved snapshot stale immediately. Always show fetchedAt when freshness
+marks the affected saved component stale immediately. Always show fetchedAt when freshness
 matters; a due or stale snapshot is still usable data.
+
+## Collector missions (3.12.0)
+
+These routes describe the collector's one-time missions, not the separate
+`get_collector_quest` daily system. They expose game facts only. Completion is
+never inferred from current ownership, level, party, favourites or readiness.
+
+`GET /custom/miscrits/collections` returns a data array. Example definition
+(illustrative response fragment, not live account state):
+
+```json
+{
+  "definitionCatalog": {
+    "hash": "sha256-of-validated-source-definition-array",
+    "version": 14,
+    "fetchedAt": "2026-12-06T10:00:00.000Z",
+    "checkedAt": "2026-12-06T10:05:00.000Z"
+  },
+  "data": [{
+    "collectionId": 1,
+    "name": "The Original Three",
+    "requirements": [
+      {"miscritId": 1, "quantity": 1},
+      {"miscritId": 2, "quantity": 1},
+      {"miscritId": 3, "quantity": 1}
+    ],
+    "reward": {"type": "currency", "id": "platinum", "quantity": 10}
+  }]
+}
+```
+
+Source mapping: i -> collectionId, n -> name, m -> required species/family IDs,
+rt -> reward.type, ri -> reward.id, q -> reward.quantity. Each repeated m entry
+counts as another required individual: [1, 1, 2] becomes quantities 2 and 1.
+This preserves future definitions; the inspected client currently expects unique
+species in exchanges, so repetition is not a claim about current submission rules.
+Required miscritIds are catalog-family IDs, never owned playerMiscritIds. Preserve
+unresolved species IDs. Do not merge variants by name. Unknown reward type/id
+strings pass through without interpreting them as a known currency or item.
+
+`GET /custom/miscrits/player/collections` returns this data object:
+
+```json
+{
+  "definitionCatalog": {"hash": "same-hash-as-used-for-the-join", "version": 14,
+    "fetchedAt": "2026-12-06T10:00:00.000Z", "checkedAt": "2026-12-06T10:05:00.000Z"},
+  "data": {
+    "completedCollectionIds": [1, 999],
+    "collections": [{"collectionId": 1, "completed": true}, {"collectionId": 2, "completed": false}],
+    "unresolvedCompletedCollectionIds": [999]
+  }
+}
+```
+
+The game supplies completed/claimed IDs only. The client marks those entries as
+claimed and removes their exchange action. We expose one completed boolean,
+without inventing claimable/completed distinctions or partial submission counts.
+`completed: false` means absent from the saved validated completion list, not
+unowned or unready. Unknown completion IDs remain in both completedCollectionIds
+and unresolvedCompletedCollectionIds. If definitions are unavailable,
+definitionCatalog and collections are null, but a valid completion list is still
+returned, with all its IDs unresolved and overall status stale.
+
+### Consistency and component freshness
+
+All data envelopes add these fields. The existing schemaVersion and
+interpretationVersion remain 1; existing route data shapes are preserved.
+
+- `refreshId`: ID of the cycle that successfully fetched this component, or null
+  for legacy snapshots that predate cycle IDs. Never advanced on a failed read.
+- `lastAttemptSucceeded`: true for a successful validated read/cache check, false
+  on failure, null before the first attempt. Age can still make successful data stale.
+- `sync`: latest finished cycle with refreshId, startedAt, finishedAt, atomic:false
+  and components.inventory, components.collectionDefinitions, components.collectionProgress.
+- Each component includes status, fetchedAt, refreshId, lastAttemptAt and
+  lastAttemptSucceeded. Status is ready, stale, pending or unavailable. Pending
+  means never observed; unavailable means an attempt failed without usable data.
+
+RPCs observe different moments. Matching inventory and completion refreshIds mean
+the same refresh cycle, not an atomic game transaction. Different IDs expose a
+partial update or requests that straddled two refresh cycles. Component fetchedAt
+records actual successful observation times. The local database commits the cycle
+and all component outcomes in one transaction. Existing components with failures
+retain their old payloads, fetchedAt and refreshId while successful peers update.
+
+For existing inventory routes, top-level status describes inventory. On
+/collections it describes definitions. On /player/collections, status is stale if
+either completion or its definitions are stale/unavailable. Consult the component
+metadata to distinguish those cases. No successful completion observation means
+HTTP 503 without data, never completedCollectionIds: []. A successful [] is valid
+and means no completed/claimed missions were reported. Duplicate IDs, invalid IDs,
+malformed definitions, nested RPC failures and invalid transport responses fail
+validation rather than looking like empty data.
+
+Illustrative partial-failure fragment: inventory updated, completion failed:
+
+```json
+{
+  "status": "stale",
+  "refreshId": "previous-cycle",
+  "fetchedAt": "2026-12-06T10:00:00.000Z",
+  "lastAttemptSucceeded": false,
+  "sync": {
+    "refreshId": "latest-cycle",
+    "startedAt": "2026-12-06T10:05:00.000Z",
+    "finishedAt": "2026-12-06T10:05:02.000Z",
+    "atomic": false,
+    "components": {
+      "inventory": {"status": "ready", "refreshId": "latest-cycle", "fetchedAt": "2026-12-06T10:05:00.200Z",
+        "lastAttemptAt": "2026-12-06T10:05:02.000Z", "lastAttemptSucceeded": true},
+      "collectionDefinitions": {"status": "ready", "refreshId": "previous-cycle", "fetchedAt": "2026-12-06T10:00:00.000Z",
+        "lastAttemptAt": "2026-12-06T10:05:02.000Z", "lastAttemptSucceeded": true},
+      "collectionProgress": {"status": "stale", "refreshId": "previous-cycle", "fetchedAt": "2026-12-06T10:00:00.000Z",
+        "lastAttemptAt": "2026-12-06T10:05:02.000Z", "lastAttemptSucceeded": false}
+    }
+  },
+  "data": {"completedCollectionIds": [1], "collections": [{"collectionId": 1, "completed": true}],
+    "unresolvedCompletedCollectionIds": []}
+}
+```
+
+### Definition caching and upgrades
+
+Every shared refresh checks collections.json in the public
+https://cdn.worldofmiscrits.com/cache.json marker document. Definitions are fetched
+on first use, marker change, maximum age, or once per cycle for completed IDs
+missing from cached definitions. MISCRITS_COLLECTIONS_HOURS defaults to 24 and
+accepts 1..720 hours. It is separate from MISCRITS_CATALOG_HOURS for species.
+Unchanged marker checks retain the definitions' fetchedAt and refreshId, updating
+checkedAt and freshness. A different definition refreshId alone is normal.
+
+If the marker is missing or unavailable, directly fetch and validate definitions
+and use version:null. The SHA-256 hash covers JSON serialization of the complete
+validated source array and is the authoritative join identity; version is the
+public marker observed before retrieval, not a transactional guarantee. A failed
+definition fetch retains the previous hash/version and data, marked stale.
+
+Both new routes use the existing authentication, lock, persisted five-minute
+cooldown and request-driven background work. No scheduler, frontend RPC proxy,
+submission/retraining/party/currency writes, or tracker policy is added. Upgrades
+reuse stored credentials and account snapshots without reconnecting. Existing
+inventory remains readable while missing collection components return pending/503
+until a successful startup, manual or request-triggered refresh fills them.
+
+### Tracker reconciliation
+
+Render cached responses immediately. Only replace the tracker's saved game
+completion list after a successful, validated observation: require
+sync.components.collectionProgress.status == ready, lastAttemptSucceeded == true,
+and a non-null refreshId newer to the consumer (UUIDs are opaque, not sortable).
+Store the associated fetchedAt and refreshId with the exact completedCollectionIds,
+including unknown IDs. A validated empty array replaces the old list with empty.
+Use observation timestamps to reject older/out-of-order responses and serialize
+sync writes. Equal timestamps with different IDs should be re-fetched, not ordered
+by UUID. Repeated responses with the same ID require no completion-list rewrite.
+
+Never clear saved progress on errors, 503, malformed responses, stale progress or
+missing data. Valid completion remains usable if only definitions failed; do not
+discard unknown IDs while awaiting definitions. Match definitionCatalog.hash when
+joining definitions fetched separately. Keep manual overrides as a distinct
+tracker layer with provenance, never merged into the saved game-authoritative list.
+Readiness comparisons should wait for ready inventory and completion components
+with matching non-null refreshIds. Matching IDs still cannot eliminate game changes
+between upstream calls. Keeper, retraining, favourite/party and shared-copy
+allocation rules belong in the tracker, not in authoritative completion.
 
 ## Nomenclature and fields
 
@@ -379,8 +550,9 @@ and tells you to run miscrits:refresh. Do not disconnect or log in again just to
 retry a failed catalog/snapshot read. Failed login or identity verification does
 not save a new connection.
 
-A normal refresh performs one get_player read. At most one token rotation is
-attempted per refresh. Expired refresh tokens cause one login attempt; a genuine
+A normal refresh performs one get_player and one get_player_collections read,
+plus a cached definition check. Each authenticated RPC permits at most one token
+rotation and one retry. Expired refresh tokens cause one login attempt; a genuine
 401 may trigger a bounded retry. HTTP 403, non-JSON responses and application
 failures do not cause login loops. Token expiry is read locally but is not proof
 of server acceptance. Every fetched player must match the persisted account ID

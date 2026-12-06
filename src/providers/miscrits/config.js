@@ -31,6 +31,7 @@ function config(env = process.env) {
     directory: path.resolve(env.GAMING_DATA_DIR || 'cache/gaming', 'miscrits'),
     keyValue: env.GAMING_ENCRYPTION_KEY, keyFile: env.GAMING_ENCRYPTION_KEY_FILE,
     refreshMs: refreshMinutes * 60000,
+    collectionsMs: hours('MISCRITS_COLLECTIONS_HOURS', 24),
     catalogMs: hours('MISCRITS_CATALOG_HOURS', 24), staleMs: hours('MISCRITS_STALE_HOURS', 24) };
 }
 module.exports = { config, encryptionKey };
