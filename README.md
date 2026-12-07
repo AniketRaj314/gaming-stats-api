@@ -2,7 +2,7 @@
 
 A reusable, self-hostable gaming stats API, evolving from Valorant Stats API to support multiple games and platforms.
 
-Version **3.12.0** provides a frontend-ready aggregate library, authoritative
+Version **3.12.1** provides a frontend-ready aggregate library, authoritative
 canonical game pages, and multi-session
 now-playing API over the cached provider snapshots, with explicit portrait,
 landscape, square, and icon artwork roles plus every retained source image. It
@@ -284,6 +284,13 @@ See [docs/playnite.md](docs/playnite.md) for installation, security, data fields
 credential rotation, verification, and recovery.
 
 ## Miscrits core integration
+
+Version 3.12.1 orders normalized owned Miscrits by level, innate quality and
+family ID descending, then individual ID ascending. Family summaries and nested
+copy IDs follow the same rule, with unowned families last. Existing cached data
+receives this order immediately without changing freshness or party order.
+See the [ordering contract](docs/miscrits.md#default-owned-miscrit-ordering-3121)
+and [frontend migration notes](docs/frontend-miscrits-handoff.md#default-inventory-order-3121).
 
 Version 3.12.0 adds `GET /custom/miscrits/collections` and
 `GET /custom/miscrits/player/collections` for authoritative collector mission

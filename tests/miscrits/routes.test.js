@@ -29,6 +29,22 @@ test('exposes no owned data in health',async()=>{
  const r=await request(app).get('/custom/miscrits/health');
  expect(r.status).toBe(200);expect(r.body).not.toHaveProperty('data');
 });
+test.each(['sort=rating','level=35','limit=10','offset=1'])('does not add unsupported filtering or pagination: %s',async query=>{
+ const r=await request(app).get('/custom/miscrits/player/miscrits?'+query).set('X-API-Key','test');
+ expect(r.status).toBe(400);
+});
+test('owned and nested copies are sorted while team and source snapshot retain their order',async()=>{
+ const defs=n.catalog([f.species(1),f.species(2)]);
+ const player=n.player(f.player({miscrits:[f.owned({id:101,l:1}),f.owned({id:102,m:2}),f.owned({id:103})],team_order:[101,102]}),defs);
+ const sorted={...player,species:defs,families:n.families(defs,player.miscrits)};
+ const local=createApp({validKeys:['test'],miscritsService:{read:()=>({status:'ready',data:sorted})}});
+ const get=async path=>(await request(local).get('/custom/miscrits'+path).set('X-API-Key','test')).body.data;
+ expect((await get('/player/miscrits')).map(m=>m.playerMiscritId)).toEqual([102,103,101]);
+ expect((await get('/player/miscrits/families')).map(m=>m.playerMiscritIds)).toEqual([[102],[103,101]]);
+ expect((await get('/player/team')).map(m=>m.playerMiscritId)).toEqual([101,102]);
+ expect((await get('/player/snapshot')).miscrits.map(m=>m.id)).toEqual([101,102,103]);
+ expect((await get('/miscrits')).map(m=>m.id)).toEqual([1,2]);
+});
 test('returns element icons consistently in catalog, owned detail, families and active team',async()=>{
  for(const path of ['/miscrits/1','/player/miscrits/101','/player/miscrits/families','/player/team']){
   const r=await request(app).get('/custom/miscrits'+path).set('X-API-Key','test');

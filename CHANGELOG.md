@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.12.1 - 2026-12-07
+
+- Match the captured Miscrits client order: level, innate quality sum and family
+  ID descending, with individual ID ascending as a deterministic API tie-breaker.
+- Sort family summaries by their highest-level, highest-rated copy and sort nested
+  copy IDs consistently. Place unowned families last without adding advice fields.
+- Reorder existing cached responses on read without changing snapshot timestamps,
+  refresh IDs, raw evidence, team slots, catalogs or authentication behavior.
+- Document the default in public docs/llms.txt and the frontend handoff, including
+  one-time frontend presentation cache invalidation and local filtering/pagination.
+
 ## 3.12.0 - 2026-12-06
 
 - Add authenticated Miscrits collector mission definitions and authoritative

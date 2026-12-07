@@ -2,6 +2,7 @@ const normalize = require('./normalize');
 const collections = require('./collections');
 const { randomUUID } = require('node:crypto');
 const { withSnapshotIcons } = require('./icons');
+const { withSnapshotSorting } = require('./sorting');
 const { ProviderError, safeError } = require('../../shared/providerError');
 const fail = code => { throw new ProviderError(code, 'miscrits'); };
 const sameUsername = (a, b) => typeof a === 'string' && typeof b === 'string' && a.toLowerCase() === b.toLowerCase();
@@ -221,7 +222,7 @@ function createService({ store, client, settings, now = Date.now, report = () =>
     }
     const definitions = valid(observations.collections)?.payload;
     let data = snapshot.payload;
-    if (resource === 'core') data = withSnapshotIcons(data);
+    if (resource === 'core') data = withSnapshotSorting(withSnapshotIcons(data));
     if (resource === 'player-collections') {
       data = collections.progress(data.completedCollectionIds, definitions);
       if (components.collectionDefinitions.status !== 'ready') envelope.status = 'stale';

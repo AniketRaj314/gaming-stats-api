@@ -64,7 +64,7 @@ test('catalog, owned individuals and families expose icons without modifying evi
   expect(catalog[0].abilities[0]).toEqual({ ...ability, unlockLevel: 0, iconUrl: url('fire') });
   expect(JSON.stringify(source)).toBe(original);
   const player = n.player(f.player({ miscrits: [f.owned(), f.owned({ id: 102, m: 999 })] }), catalog);
-  expect(player.miscrits.map(row => row.elementIconUrl)).toEqual([url('fire'), null]);
-  expect(n.families(catalog, player.miscrits).map(row => row.elementIconUrl)).toEqual([url('fire'), null]);
+  expect(player.miscrits.map(row => [row.miscritId, row.elementIconUrl])).toEqual([[999, null], [1, url('fire')]]);
+  expect(n.families(catalog, player.miscrits).map(row => [row.miscritId, row.elementIconUrl])).toEqual([[999, null], [1, url('fire')]]);
   expect(player.snapshot.miscrits[0]).not.toHaveProperty('elementIconUrl');
 });

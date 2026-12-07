@@ -31,7 +31,7 @@ test('uses CDN naming, orders abilities by ability_order, and keeps distinct var
   const defs=n.catalog([f.species(),f.species(2,'Dark Flue')]);
   expect(defs[0].abilities[0]).toMatchObject({id:1,unlockLevel:0});
   const rows=n.player(f.player({miscrits:[f.owned(),f.owned({id:102,m:2})]}),defs).miscrits;
-  expect(n.families(defs,rows).map(x=>x.playerMiscritIds)).toEqual([[101],[102]]);
+  expect(n.families(defs,rows).map(x=>x.playerMiscritIds)).toEqual([[102],[101]]);
   expect(n.families(defs,rows)[0]).not.toHaveProperty('bestCopy');
 });
 test('preserves unresolved species and negative bonus anomalies without guessing stats', () => {

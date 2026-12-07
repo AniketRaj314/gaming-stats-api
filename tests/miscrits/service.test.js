@@ -18,6 +18,31 @@ beforeEach(()=>{
  service=createService({store,client,settings,now:()=>now});
 });
 afterEach(()=>{store.close();fs.rmSync(dir,{recursive:true,force:true});});
+test('sorts legacy cached lists during outages without altering evidence, metadata or stored data', async()=>{
+ client.catalog.mockResolvedValue({rows:[f.species(1),f.species(2)],hash:'hash',fetchedAt:new Date(now).toISOString(),checkedAt:now});
+ client.player.mockResolvedValue(f.player({miscrits:[f.owned({id:101,m:1}),f.owned({id:102,m:2}),f.owned({id:103,m:2,l:1})],team_order:[101,103]}));
+ await service.connect(credentials,{refresh:true});
+ const snapshot=store.get('core');
+ snapshot.payload.miscrits.sort((a,b)=>a.playerMiscritId-b.playerMiscritId);
+ snapshot.payload.families.sort((a,b)=>a.miscritId-b.miscritId);
+ snapshot.payload.families[1].playerMiscritIds=[103,102];
+ store.publish('core',snapshot.payload,store.state().generation,now,0);
+ store.fail('core',store.state().generation,'refresh-failed',now+1,0);
+ const saved=store.get('core');
+ const before=service.read();
+ client.player.mockClear();client.catalog.mockClear();
+ const result=service.read();
+ expect(result.data.miscrits.map(m=>m.playerMiscritId)).toEqual([102,101,103]);
+ expect(result.data.families.map(m=>m.miscritId)).toEqual([2,1]);
+ expect(result.data.families[0].playerMiscritIds).toEqual([102,103]);
+ expect(result).toMatchObject({status:'stale',fetchedAt:saved.payload.fetchedAt,refreshId:saved.payload.refreshId,
+  interpretationVersion:saved.payload.interpretationVersion,sync:before.sync});
+ expect(result.data.snapshot).toEqual(saved.payload.snapshot);
+ expect(result.data.player.teamOrder).toEqual([101,103]);
+ expect(result.data.species).toEqual(saved.payload.species);
+ expect(store.get('core')).toEqual(saved);
+ expect(client.player).not.toHaveBeenCalled();expect(client.catalog).not.toHaveBeenCalled();
+});
 test('adds icons to legacy cached snapshots during outages without new upstream reads or timestamp changes', async()=>{
  const definition=f.species();
  Object.assign(definition.abilities[0],{type:'Attack',element:'Physical'});

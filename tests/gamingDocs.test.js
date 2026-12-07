@@ -40,6 +40,8 @@ test('public provider docs require no credentials or snapshot/upstream access', 
         'elementIconUrl', 'iconUrl', 'accuracy_buff.png', 'Element and ability icons (3.11.0)',
         'Collector missions (3.12.0)', 'completedCollectionIds', 'unresolvedCompletedCollectionIds',
         'MISCRITS_COLLECTIONS_HOURS', 'lastAttemptSucceeded', 'definitionCatalog',
+        'Default owned-Miscrit ordering (3.12.1)', 'Unowned families come last',
+        'tie-breaker is an API choice', 'There are no server-side filters',
         'requestRefreshIntervalSeconds', 'refreshDue', 'startup-request-and-manual']) {
         expect(res.text).toContain(text);
       }
