@@ -5,6 +5,35 @@ steam-3628960. Continue using aggregate playtime, activity and Steam achievement
 A PlayerMiscrit is one owned individual; a Miscrit is its species family.
 Inventory in game terminology means items, which are outside this core release.
 
+## Default inventory order (3.12.1)
+
+Use the returned order from `/custom/miscrits/player/miscrits` for the game-style
+default: level descending, innate quality/rating descending, family `miscritId`
+descending, then individual `playerMiscritId` ascending. The final tie-breaker
+is an API choice. Ratings run S+, S, A+, A, B+, B, C+, C, D+, D, F+, F, F-.
+Equipment, training bonuses and calculated battle stats are not rating inputs.
+
+Family summaries use the highest-level owned copy, breaking level ties by quality,
+then sort by that copy's level, quality and family ID descending. Unowned families
+come last in descending family ID order. Nested `playerMiscritIds` follow the same
+individual ordering. No "best copy" or recommendation field is introduced.
+Missing values follow valid ones at their comparison step and are never invented.
+
+Do not apply this default to party slots, raw snapshots, static catalog entries,
+evolution stages or ability lists. Those retain their existing semantic/source order.
+The API still rejects query parameters: filter the full returned list first, then
+paginate locally. Explicit user-selected frontend sorting can override the default.
+Rarity grouping, training goals and collector advice remain tracker presentation.
+
+Existing server snapshots receive the order immediately, even when stale, without
+a refresh or changes to `fetchedAt`, `refreshId` or `interpretationVersion`.
+Invalidate any frontend inventory/family presentation cache once for 3.12.1,
+even if its refresh ID has not changed. Keep completion records and manual
+overrides intact. Response schemas, authentication and refresh rules are unchanged.
+
+See the [complete ordering contract](miscrits.md#default-owned-miscrit-ordering-3121)
+and [live machine-readable guide](https://api.aniketraj.me/custom/miscrits/llms.txt).
+
 ## Fetching
 
 All data calls go through your trusted backend with X-API-Key. Never expose

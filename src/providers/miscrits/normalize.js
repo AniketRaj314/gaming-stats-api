@@ -1,5 +1,6 @@
 const { ProviderError } = require('../../shared/providerError');
 const { elementIconUrl, withCatalogIcons } = require('./icons');
+const { sortOwned, sortFamilies } = require('./sorting');
 const stats = ['hp', 'spd', 'ea', 'ed', 'pa', 'pd'];
 const qualityKeys = ['h', 's', 'e', 'd', 'p', 'pd'];
 const bonusKeys = ['hb', 'sb', 'eb', 'db', 'pb', 'pdb'];
@@ -105,7 +106,7 @@ function player(raw, species) {
     'boss_achievements','daily_quest_day','daily_quest_progress','last_claimed_chapter','version']));
   if (object(raw.area)) profile.area = { ...pick(raw.area, ['area_id','name']),
     ...(object(raw.area.location) ? { location: pick(raw.area.location, ['id','name']) } : {}) };
-  return { player: { ...profile, teamOrder: raw.team_order }, miscrits,
+  return { player: { ...profile, teamOrder: raw.team_order }, miscrits: sortOwned(miscrits),
     snapshot: { ...profile, team_order: raw.team_order, miscrits: rawRows } };
 }
 function families(species, miscrits) {
@@ -117,6 +118,6 @@ function families(species, miscrits) {
     const family = grouped.get(m.miscritId);
     family.owned = true; family.ownedCount++; family.playerMiscritIds.push(m.playerMiscritId);
   }
-  return [...grouped.values()].sort((a,b) => a.miscritId-b.miscritId);
+  return sortFamilies([...grouped.values()], miscrits);
 }
 module.exports = { artwork, catalog, player, families };

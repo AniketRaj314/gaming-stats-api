@@ -1,6 +1,6 @@
 # Miscrits core API
 
-Version 3.12.0 provides a read-only custom integration at `/custom/miscrits`
+Version 3.12.1 provides a read-only custom integration at `/custom/miscrits`
 with configurable refresh on data requests (five minutes by default).
 It serves the configured owner's cached account data and the public species catalog.
 It does not automate gameplay. Core refresh calls `get_player` once in the normal
@@ -36,6 +36,45 @@ malformed IDs or unsupported query/body parameters return 400. Missing/invalid
 read keys return 401. Disabled, unconfigured or pending snapshots return 503.
 Ready and stale snapshots return 200. An empty owned array from a valid response
 is legitimate, and is distinct from missing data.
+
+## Default owned-Miscrit ordering (3.12.1)
+
+`/player/miscrits` returns owned individuals in the captured game client's
+`Player.sort_miscrits()` order:
+
+1. Level descending.
+2. Innate `qualityScore` descending: the sum of the six stat-quality values,
+   equivalent to rating order S+, S, A+, A, B+, B, C+, C, D+, D, F+, F, F-.
+3. Species/family `miscritId` descending, not the individual's ID.
+4. `playerMiscritId` ascending for otherwise identical copies. This last
+   tie-breaker is an API choice, not a verified game rule.
+
+Training bonuses, equipment, calculated battle stats, rarity, favourites and
+tracker goals do not affect this order. Missing/invalid levels or qualities sort
+after valid values at their comparison step; a valid higher level still takes
+precedence over quality. Legacy normalized rows with no valid numeric quality
+score can use a recognized rating label for comparison. Unknown ratings stay
+unknown; sorting never fills in missing fields or relaxes upstream validation.
+
+`/player/miscrits/families` uses each family's highest-level owned copy, breaking
+level ties by quality. Families sort by that same copy's level and quality, then
+family ID descending. Unowned families come last, ordered by family ID descending.
+Each family's `playerMiscritIds` follows the owned-copy order above. This is only
+an ordering rule: no representative or subjective "best copy" field is added.
+
+Party slots and `/player/team` retain team order. `/player/snapshot` retains
+upstream record order as sanitized evidence. The static `/miscrits` catalog
+retains upstream catalog order; evolution stages and ability order are unchanged.
+
+There are no server-side filters, pagination or sorting overrides; query
+parameters still return 400. Clients may filter the ordered result and then
+paginate locally, or explicitly select their own presentation order.
+
+Sorting is applied to new and previously saved snapshots on read, including stale
+ones. There is no cache purge, forced refresh or account reconnection. Snapshot
+`fetchedAt`, `refreshId`, `interpretationVersion` and freshness metadata retain
+their existing meaning; sorting is presentation only. Clients caching by refresh
+ID should invalidate their local presentation cache once when adopting 3.12.1.
 
 ## Response envelope
 
