@@ -1,3 +1,5 @@
+const https = require('node:https');
+const { Readable } = require('node:stream');
 const { ProviderError } = require('../../shared/providerError');
 
 // Public Epic launcher OAuth client used by community launcher implementations.
@@ -9,10 +11,29 @@ const ACCOUNT = 'https://account-public-service-prod03.ol.epicgames.com';
 const LIBRARY = 'https://library-service.live.use1a.on.epicgames.com';
 const CATALOG = 'https://catalog-public-service-prod06.ol.epicgames.com';
 
+// Epic's token endpoint rejects Node fetch requests before OAuth validation.
+function requestToken(url, { method, headers, body, signal }) {
+  return new Promise((resolve, reject) => {
+    const req = https.request(url, {
+      method, headers: { ...headers, 'Content-Length': Buffer.byteLength(body) }, signal,
+    }, response => {
+      const status = response.statusCode;
+      resolve({
+        ok: status >= 200 && status < 300,
+        status,
+        headers: new Headers(response.headers),
+        body: Readable.toWeb(response),
+      });
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
 function createClient({ fetchImpl = global.fetch, now = Date.now, requestMs = 10000, maxBytes = 4 * 1024 * 1024 } = {}) {
   const context = (jobMs = 120000) => ({ signal: AbortSignal.timeout(jobMs), remaining: 150 });
 
-  async function request(origin, pathname, { method = 'GET', query, headers = {}, body, empty = false } = {}, ctx, stage) {
+  async function request(origin, pathname, { method = 'GET', query, headers = {}, body, empty = false, transport = fetchImpl } = {}, ctx, stage) {
     if (--ctx.remaining < 0) throw new ProviderError('request-budget-exhausted', stage);
     const url = new URL(pathname, origin);
     if (query) {
@@ -20,7 +41,7 @@ function createClient({ fetchImpl = global.fetch, now = Date.now, requestMs = 10
     }
     const signal = AbortSignal.any([ctx.signal, AbortSignal.timeout(requestMs)]);
     try {
-      const response = await fetchImpl(url.toString(), { method, headers, body, redirect: 'manual', signal });
+      const response = await transport(url.toString(), { method, headers, body, redirect: 'manual', signal });
       if (!response.ok) {
         const retry = response.headers.get('retry-after');
         await response.body?.cancel();
@@ -97,6 +118,7 @@ function createClient({ fetchImpl = global.fetch, now = Date.now, requestMs = 10
       method: 'POST',
       headers: { Authorization: BASIC, Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams(form).toString(),
+      transport: requestToken,
     }, ctx, 'authentication');
     return session(raw);
   }

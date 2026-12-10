@@ -1,3 +1,6 @@
+const { EventEmitter } = require('node:events');
+const https = require('node:https');
+const { Readable } = require('node:stream');
 const { createClient } = require('../../src/providers/epic/client');
 const f = require('./fixtures');
 
@@ -7,6 +10,19 @@ beforeEach(() => {
   fetchImpl = jest.fn();
   client = createClient({ fetchImpl, now: () => f.now });
 });
+afterEach(() => jest.restoreAllMocks());
+
+function mockTokenResponse(value, statusCode = 200, headers = {}) {
+  const req = new EventEmitter();
+  req.end = jest.fn();
+  const request = jest.spyOn(https, 'request').mockImplementationOnce((_url, _options, onResponse) => {
+    const response = Readable.from([Buffer.from(JSON.stringify(value))]);
+    Object.assign(response, { statusCode, headers });
+    queueMicrotask(() => onResponse(response));
+    return req;
+  });
+  return { request, req };
+}
 
 test('uses only the official Epic login host and launcher redirect', () => {
   const login = new URL(client.loginUrl());
@@ -18,16 +34,37 @@ test('uses only the official Epic login host and launcher redirect', () => {
   expect(redirect.searchParams.get('responseType')).toBe('code');
 });
 
-test('exchanges a one-time code in the body and parses bounded session metadata', async () => {
-  fetchImpl.mockResolvedValueOnce(json(f.token));
+test('exchanges a one-time code over native HTTPS and parses the session', async () => {
+  const { request, req } = mockTokenResponse(f.token);
   const session = await client.connect('one-time-code', client.context());
   expect(session).toMatchObject({ accountId: f.accountId, displayName: 'Spider31415', accessToken: 'access-token-fixture' });
-  const [url, options] = fetchImpl.mock.calls[0];
+  const [url, options] = request.mock.calls[0];
   expect(url).toContain('/account/api/oauth/token');
   expect(url).not.toContain('one-time-code');
-  expect(options.body).toContain('code=one-time-code');
+  const [body] = req.end.mock.calls[0];
+  expect(new URLSearchParams(body).get('code')).toBe('one-time-code');
+  expect(options.method).toBe('POST');
+  expect(options.signal).toBeInstanceOf(AbortSignal);
   expect(options.headers.Authorization).toMatch(/^Basic /);
-  expect(options.redirect).toBe('manual');
+  expect(options.headers['Content-Length']).toBe(Buffer.byteLength(body));
+  expect(fetchImpl).not.toHaveBeenCalled();
+});
+
+test('sends renewal over native HTTPS and requires reconnection for a rejected token', async () => {
+  const { request, req } = mockTokenResponse({}, 400);
+  await expect(client.renew({ refreshToken: 'refresh', accountId: f.accountId }, client.context()))
+    .rejects.toThrow('reconnect-required');
+  expect(request).toHaveBeenCalledTimes(1);
+  const params = new URLSearchParams(req.end.mock.calls[0][0]);
+  expect(params.get('grant_type')).toBe('refresh_token');
+  expect(params.get('refresh_token')).toBe('refresh');
+  expect(fetchImpl).not.toHaveBeenCalled();
+});
+
+test('rejects an oversized token response before parsing it', async () => {
+  mockTokenResponse(f.token);
+  const small = createClient({ fetchImpl, maxBytes: 8 });
+  await expect(small.connect('one-time-code', small.context())).rejects.toThrow('response-too-large');
 });
 
 test('paginates the library and URL-encodes cursors', async () => {
@@ -43,7 +80,7 @@ test('rejects repeated pagination cursors and foreign renewal accounts', async (
   fetchImpl.mockResolvedValueOnce(json({ records: [], responseMetadata: { nextCursor: 'same' } }))
     .mockResolvedValueOnce(json({ records: [], responseMetadata: { nextCursor: 'same' } }));
   await expect(client.library({ accessToken: 'token' }, client.context())).rejects.toThrow('invalid-library-cursor');
-  fetchImpl.mockResolvedValueOnce(json({ ...f.token, account_id: 'f'.repeat(32) }));
+  mockTokenResponse({ ...f.token, account_id: 'f'.repeat(32) });
   await expect(client.renew({ refreshToken: 'refresh', accountId: f.accountId }, client.context())).rejects.toThrow('account-mismatch');
 });
 
