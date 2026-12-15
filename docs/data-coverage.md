@@ -154,7 +154,7 @@ publisher-only global stats are also outside an owner user-key integration.
 
 ## Miscrits 3.9.0 coverage
 
-Core player account data, owned individuals, active team and family grouping join a cached public species catalog. Derived ratings, persistent stats, health and evolution artwork are provided. Raw account data is allowlisted and sanitized. Items, saved teams, quests, arena data and in-game feats are deferred. No targets or subjective rankings are implemented. See [Miscrits](miscrits.md).
+Core player account data, owned individuals, active team and family grouping join a cached public species catalog. Derived ratings, persistent stats, health and evolution artwork are provided. Raw account data is allowlisted and sanitized. Daily Arena and Weekly Battle Arena reward lineups and period progress are available on demand. Items, saved teams, quests, other arenas and in-game feats are deferred. No targets or subjective rankings are implemented. See [Miscrits](miscrits.md).
 
 From v3.12.0, collector mission definitions and completed/claimed collection IDs
 are provided through fixed read-only RPCs. Version-aware cached definitions retain

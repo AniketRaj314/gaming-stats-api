@@ -42,7 +42,8 @@ test('public provider docs require no credentials or snapshot/upstream access', 
         'MISCRITS_COLLECTIONS_HOURS', 'lastAttemptSucceeded', 'definitionCatalog',
         'Default owned-Miscrit ordering (3.12.1)', 'Unowned families come last',
         'tie-breaker is an API choice', 'There are no server-side filters',
-        'requestRefreshIntervalSeconds', 'refreshDue', 'startup-request-and-manual']) {
+        'requestRefreshIntervalSeconds', 'refreshDue', 'startup-request-and-manual',
+        '/player/arena-rewards', 'Arena rewards (3.13.0)', 'winsRemaining', 'resetsAt']) {
         expect(res.text).toContain(text);
       }
     }

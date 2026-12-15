@@ -1,5 +1,6 @@
 const normalize = require('./normalize');
 const collections = require('./collections');
+const { createArena } = require('./arena');
 const { randomUUID } = require('node:crypto');
 const { withSnapshotIcons } = require('./icons');
 const { withSnapshotSorting } = require('./sorting');
@@ -230,7 +231,8 @@ function createService({ store, client, settings, now = Date.now, report = () =>
     return { ...envelope, interpretationVersion: snapshot.payload.interpretationVersion,
       ...(resource === 'core' ? { catalog: snapshot.payload.catalog } : { definitionCatalog: definitions?.definitionCatalog ?? null }), data };
   }
-  return { connect, run, read, refreshIfDue,
+  const arena = createArena({ store, authenticated, acceptsAccount, now, report, refreshMs });
+  return { connect, run, read, refreshIfDue, arena,
     disconnect: () => store.withLock(async () => { store.disconnect(); return { disconnected: true, remoteRevoked: false }; }) };
 }
 module.exports = { createService, expiry };

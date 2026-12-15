@@ -5,6 +5,34 @@ steam-3628960. Continue using aggregate playtime, activity and Steam achievement
 A PlayerMiscrit is one owned individual; a Miscrit is its species family.
 Inventory in game terminology means items, which are outside this core release.
 
+## Arena rewards (3.13.0)
+
+Proxy `GET https://api.aniketraj.me/custom/miscrits/player/arena-rewards` through
+the tracker backend with its existing `X-API-Key`. Preserve the API's status
+and response body, including HTTP 503 responses. Use `private, no-store`.
+
+Render `data.daily` and `data.weekly` independently. For each current track:
+
+- Feature all milestones whose `reward.type` is `miscrit`. Show the reward's
+  `name`, `rarity`, `element`, and `artwork.backUrl` or `artwork.avatarUrl`.
+  If a name or artwork is missing, use a placeholder and retain the species ID.
+- List every milestone in the returned order. Use `requiredWins`,
+  `winsRemaining`, and `reached`. Use `wins` for period progress and
+  `nextRequiredWins` for the next tier. A reached tier indicates win progress;
+  the payload makes no claim about collection.
+- Use the estimated `resetsAt` ISO timestamp for the countdown. At zero,
+  remove that track's old lineup and fetch again. Do not roll past rewards
+  forward from local storage. Treat `periodId` as opaque and keep cache keys
+  separate for Daily and Weekly.
+- A `stale` track can be displayed until its reset with its `fetchedAt`
+  and an update notice. On HTTP 503 or `partial`, show each `pending` or
+  `unavailable` track independently. A null `wins` is unknown. When the
+  response is due and data is pending, retry after a short delay while the
+  view is open. If a refresh failed, honor the track's `nextRefreshAt`.
+
+See the [complete response example](miscrits.md#arena-rewards-3130) and the
+[live machine-readable contract](https://api.aniketraj.me/custom/miscrits/llms.txt).
+
 ## Default inventory order (3.12.1)
 
 Use the returned order from `/custom/miscrits/player/miscrits` for the game-style
@@ -50,9 +78,10 @@ the read key or game credentials in browser code.
 | /custom/miscrits/miscrits/:miscritId | Object: one catalog family |
 | /custom/miscrits/collections | Array: collector mission definitions, required family quantities and rewards |
 | /custom/miscrits/player/collections | Object: completedCollectionIds, per-definition collections flags and unresolvedCompletedCollectionIds |
+| /custom/miscrits/player/arena-rewards | Object: daily and weekly tracks with separate freshness and progress |
 | /custom/miscrits/player/snapshot | Object: sanitized source data for diagnostics, not required for normal rendering |
 
-Every response uses schemaVersion, provider, accountRef, canonicalGameId, status,
+Inventory and Collector Mission responses use schemaVersion, provider, accountRef, canonicalGameId, status,
 fetchedAt, lastAttemptAt, interpretationVersion, refreshMode,
 requestRefreshIntervalSeconds, nextRefreshAt, refreshDue and data.
 Inventory routes include the species catalog metadata; collector routes include
@@ -71,8 +100,9 @@ background refresh when the cached snapshot is at least five minutes old by defa
 ## Refresh behavior for the frontend
 
 Render the returned data immediately. The triggering response contains the saved
-snapshot; it does not wait for the game API. All custom Miscrits endpoints share
-one refresh, including concurrent page requests. There is no force-refresh query
+snapshot; it does not wait for the game API. Inventory and Collector Mission
+endpoints share one refresh, including concurrent page requests. Arena requests
+have a separate on-demand refresh. There is no force-refresh query
 parameter and no frontend need to perform credential/session management.
 
 - refreshMode is startup-request-and-manual by default.

@@ -50,3 +50,20 @@ test.each([{}, {success:false,data:'[]'}, {success:true,data:null}, {success:tru
   const client = createClient({ transport: jest.fn().mockResolvedValue(response({ payload: JSON.stringify(payload) })) });
   return expect(client.playerCollections('token')).rejects.toThrow('invalid-player-collections-payload');
 });
+
+test('reads fixed Daily and Battle Arena RPCs and rejects application failure', async () => {
+  const payload = { info: { stats: {}, rewards: {}, time_left: 10 }, team: ['omitted by normalization'] };
+  const transport = jest.fn()
+    .mockResolvedValueOnce(response({ payload: JSON.stringify({ success: true, data: JSON.stringify(payload) }) }))
+    .mockResolvedValueOnce(response({ payload: JSON.stringify({ success: false, data: '{}', error: 'private' }) }));
+  const client = createClient({ transport });
+  await expect(client.dailyArena('access')).resolves.toEqual(payload);
+  await expect(client.battleArena('access')).rejects.toThrow('invalid-battle-arena-payload');
+  expect(transport.mock.calls.map(([url]) => url)).toEqual([
+    'https://worldofmiscrits.com/v2/rpc/get_daily_arena',
+    'https://worldofmiscrits.com/v2/rpc/get_battle_arena',
+  ]);
+  for (const [, options] of transport.mock.calls) {
+    expect(options).toMatchObject({ method: 'POST', body: '"{}"', headers: { Authorization: 'Bearer access' } });
+  }
+});

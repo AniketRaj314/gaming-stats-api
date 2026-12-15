@@ -1,8 +1,8 @@
 # Miscrits core API
 
-Version 3.12.1 provides a read-only custom integration at `/custom/miscrits`
-with configurable refresh on data requests (five minutes by default).
-It serves the configured owner's cached account data and the public species catalog.
+This read-only integration at `/custom/miscrits` serves the configured owner's
+cached account data and the public species catalog. Requests can trigger a
+configurable background refresh (five minutes by default).
 It does not automate gameplay. Core refresh calls `get_player` once in the normal
 case and joins owned species IDs to independently cached
 https://worldofmiscrits.com/miscrits.json.
@@ -27,6 +27,7 @@ Responses use `Cache-Control: private, no-store`.
 | /miscrits/:miscritId | One catalog family |
 | /collections | Collector mission definitions with requirement quantities and rewards |
 | /player/collections | Authoritative completed/claimed IDs, per-definition completion and unresolved completion IDs |
+| /player/arena-rewards | Current Daily Arena and Weekly Battle Arena reward tiers, progress, and reset times |
 | /health | Public integration status and package version, no account data |
 | /docs | Public human documentation |
 | /llms.txt | Public machine-readable documentation |
@@ -36,6 +37,95 @@ malformed IDs or unsupported query/body parameters return 400. Missing/invalid
 read keys return 401. Disabled, unconfigured or pending snapshots return 503.
 Ready and stale snapshots return 200. An empty owned array from a valid response
 is legitimate, and is distinct from missing data.
+
+## Arena rewards (3.13.0)
+
+`GET /custom/miscrits/player/arena-rewards` returns both tracks in one authenticated
+response. Each track has independent freshness and resets. These are read-only
+reward observations from the configured owner account. They contain no arena teams,
+opponents, lifetime results, gameplay actions, or claim status.
+
+Complete response example with illustrative tiers and progress:
+
+```json
+{
+  "schemaVersion": 1,
+  "interpretationVersion": 1,
+  "provider": "miscrits",
+  "accountRef": "owner",
+  "canonicalGameId": "steam-3628960",
+  "status": "ready",
+  "refreshMode": "on-request",
+  "requestRefreshIntervalSeconds": 300,
+  "nextRefreshAt": "2026-12-15T12:05:00.000Z",
+  "refreshDue": false,
+  "data": {
+    "daily": {
+      "status": "ready",
+      "fetchedAt": "2026-12-15T12:00:00.000Z",
+      "refreshId": "example-daily",
+      "lastAttemptAt": "2026-12-15T12:00:00.000Z",
+      "lastAttemptSucceeded": true,
+      "nextRefreshAt": "2026-12-15T12:05:00.000Z",
+      "periodId": 20803,
+      "wins": 1,
+      "resetsAt": "2026-12-16T00:00:00.000Z",
+      "nextRequiredWins": 3,
+      "milestones": [
+        {"requiredWins": 1, "reached": true, "winsRemaining": 0, "reward": {"type": "gems", "amount": 3}},
+        {"requiredWins": 3, "reached": false, "winsRemaining": 2, "reward": {"type": "platinum", "amount": 5}},
+        {"requiredWins": 5, "reached": false, "winsRemaining": 4, "reward": {"type": "miscrit", "miscritId": 201, "name": null, "rarity": "Epic", "element": "WaterWind", "elementIconUrl": "https://worldofmiscrits.com/waterwind.png", "artwork": null}}
+      ]
+    },
+    "weekly": {
+      "status": "ready",
+      "fetchedAt": "2026-12-15T12:00:01.000Z",
+      "refreshId": "example-weekly",
+      "lastAttemptAt": "2026-12-15T12:00:01.000Z",
+      "lastAttemptSucceeded": true,
+      "nextRefreshAt": "2026-12-15T12:05:01.000Z",
+      "periodId": 2971,
+      "wins": 0,
+      "resetsAt": "2026-12-21T00:00:00.000Z",
+      "nextRequiredWins": 5,
+      "milestones": [
+        {"requiredWins": 5, "reached": false, "winsRemaining": 5, "reward": {"type": "platinum", "amount": 10}}
+      ]
+    }
+  }
+}
+```
+
+- Milestones are ordered by required wins. Counts and reward types come from
+  the game and may change. `reached` means the player met the win requirement.
+  `nextRequiredWins` is null once all milestones are reached.
+- For a Miscrit reward, use `miscritId` as the species-family ID. If present,
+  `name` and `artwork.backUrl` / `artwork.avatarUrl` describe its base evolution.
+  If the catalog join is missing, `name` and `artwork` are null and the reward
+  retains its ID, rarity, and element. Other rewards carry a type and any safe
+  amount or ID supplied by the game. Prior-period prizes are omitted.
+- `periodId` is opaque and is only comparable within its track. `wins` is the
+  matching period's total. Zero is valid. A missing track has null period,
+  wins, timestamps for the observation, and no milestones.
+- HTTP 200 means at least one track has a current-period observation.
+  Inspect each track's `status`. If track statuses differ and at least one has
+  current data, the envelope is `partial`. A `stale` track still belongs to its
+  current period but is due for refresh or its last attempt failed. HTTP 503
+  means neither track has a current observation. Inspect its JSON for
+  `pending` or `unavailable` and retry eligibility. HTTP 401 means bad or missing
+  authentication.
+- `resetsAt` is an estimated UTC instant from the game's countdown. Cache reads
+  retain the original instant. Hide a track's rewards and progress when its
+  reset passes and refetch. A prior period is never served as current after
+  reset, including during upstream failure.
+- Only arena requests initiate an arena refresh when due. A request returns the
+  saved observation immediately while one background refresh runs. Eligibility
+  is the earlier of the configured interval (`MISCRITS_REFRESH_MINUTES`,
+  default 5) and that track's reset. With a zero interval, still fetch the
+  first arena observation and later periods at reset; skip interval refreshes.
+  The next eligible time is reported as `nextRefreshAt`. It is not a polling
+  schedule. Failures have up to one minute of retry cooldown, with a bounded
+  recheck for an inconsistent period or expired countdown.
 
 ## Default owned-Miscrit ordering (3.12.1)
 
@@ -378,8 +468,8 @@ and progress are retained. Unknown new top-level fields require review before pu
 Raw snapshots are sanitized evidence, not unrestricted server-response dumps.
 
 There are no target rules, qualifying IDs/counts, best-copy selections, or
-recommendations. Family grouping is factual. No optional RPC modules (items,
-saved teams, feats, seen progress, quests, arenas, battle logs) are polled.
+recommendations. Family grouping is factual. Core refresh does not poll items,
+saved teams, feats, seen progress, quests, arenas, or battle logs.
 
 ## Artwork
 

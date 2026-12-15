@@ -54,6 +54,8 @@ function createClient({ transport = request } = {}) {
     player: token => rpc('get_player', token, data => data && typeof data === 'object' && !Array.isArray(data), 'invalid-player-payload'),
     collections: token => rpc('get_collections', token, Array.isArray, 'invalid-collections-payload'),
     playerCollections: token => rpc('get_player_collections', token, Array.isArray, 'invalid-player-collections-payload'),
+    dailyArena: token => rpc('get_daily_arena', token, data => Boolean(data?.info), 'invalid-daily-arena-payload'),
+    battleArena: token => rpc('get_battle_arena', token, data => Boolean(data?.info), 'invalid-battle-arena-payload'),
     async collectionVersion() {
       const data = json(await transport('https://cdn.worldofmiscrits.com/cache.json'));
       const version = data?.['collections.json'];

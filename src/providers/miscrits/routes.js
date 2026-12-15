@@ -8,6 +8,18 @@ function createMiscritsRouter({ service, auth, unavailableStatus = 'disabled' })
     catch { return res.status(503).json({ version, provider: 'miscrits', status: 'unavailable' }); }
   });
   router.use(auth);
+  router.get('/player/arena-rewards', (req, res) => {
+    if (Object.keys(req.query).length || (req.body && Object.keys(req.body).length)) {
+      return res.status(400).json({ error: 'No query or body parameters supported' });
+    }
+    if (!service?.arena) return res.status(503).json({ provider: 'miscrits', status: unavailableStatus });
+    try {
+      const result = service.arena.read();
+      const available = Object.values(result.data).some(track => track.periodId !== null);
+      if (result.refreshDue) service.arena.refreshIfDue();
+      return res.status(available ? 200 : 503).json(result);
+    } catch { return res.status(503).json({ provider: 'miscrits', status: 'unavailable' }); }
+  });
   const route = (path, fn, resource = 'core') => router.get(path, (req,res) => {
     if (Object.keys(req.query).length || (req.body && Object.keys(req.body).length)) return res.status(400).json({ error: 'No query or body parameters supported' });
     if (req.params.id && (!/^[1-9][0-9]*$/.test(req.params.id) || !Number.isSafeInteger(Number(req.params.id)))) {

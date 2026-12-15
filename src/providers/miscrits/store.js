@@ -18,5 +18,10 @@ class MiscritsStore extends EpicStore {
     return this.publicDb.transaction(() => Object.fromEntries(
       ['core', 'collections', 'player-collections', 'refresh'].map(resource => [resource, this.get(resource)])))();
   }
+  readArena() {
+    return this.publicDb.transaction(() => ({
+      daily: this.get('arena-daily'), weekly: this.get('arena-weekly'),
+    }))();
+  }
 }
 module.exports = { MiscritsStore };
