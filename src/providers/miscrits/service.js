@@ -2,6 +2,7 @@ const normalize = require('./normalize');
 const collections = require('./collections');
 const { createArena } = require('./arena');
 const { randomUUID } = require('node:crypto');
+const { isDeepStrictEqual } = require('node:util');
 const { withSnapshotIcons } = require('./icons');
 const { withSnapshotSorting } = require('./sorting');
 const { ProviderError, safeError } = require('../../shared/providerError');
@@ -91,27 +92,44 @@ function createService({ store, client, settings, now = Date.now, report = () =>
       }
     });
   }
-  async function prepareCore(raw, refreshId, fetchedAt) {
+  async function prepareCore(raw, refreshId, fetchedAt, speciesVersion) {
     let cached = store.getCatalog(['species']).get('species')?.payload;
-    if (!cached || now() - cached.checkedAt >= settings.catalogMs) {
-      cached = { ...await client.catalog(cached), key: 'species' };
+    let species = cached ? normalize.catalog(cached.rows) : null;
+    const versionChanged = speciesVersion !== null && speciesVersion !== cached?.version;
+    const hasUnknownSpecies = () => Array.isArray(raw.miscrits) &&
+      raw.miscrits.some(row => !species.some(s => s.id === row.m));
+    async function reload(force) {
+      try {
+        const next = await client.catalog(cached, force);
+        const definitions = normalize.catalog(next.rows);
+        const unchanged = cached && isDeepStrictEqual(cached.rows, next.rows);
+        // A manifest marker can arrive before the corresponding catalog.
+        if (versionChanged && unchanged) fail('catalog-version-pending');
+        cached = { ...next, key: 'species',
+          version: unchanged ? cached.version ?? null : speciesVersion };
+        species = definitions;
+        return true;
+      } catch (error) {
+        if (!cached) throw error;
+        try { report('species-catalog:' + safeError(error)); } catch { /* Keep the last good catalog. */ }
+        return false;
+      }
     }
-    let species = normalize.catalog(cached.rows);
-    if (Array.isArray(raw.miscrits) && raw.miscrits.some(row => !species.some(s => s.id === row.m))) {
-      cached = { ...await client.catalog(cached, true), key: 'species' };
-      species = normalize.catalog(cached.rows);
+    if (versionChanged) {
+      await reload(true);
+    } else {
+      let refreshed = true;
+      if (!cached || now() - cached.checkedAt >= settings.catalogMs) refreshed = await reload(false);
+      if (refreshed && hasUnknownSpecies()) await reload(true);
     }
     const data = normalize.player(raw, species);
     const payload = { ...data, species, families: normalize.families(species, data.miscrits),
       fetchedAt, refreshId, interpretationVersion: 1,
-      catalog: { hash: cached.hash, version: cached.version, fetchedAt: cached.fetchedAt } };
+      catalog: { hash: cached.hash, version: cached.version ?? null, fetchedAt: cached.fetchedAt } };
     return { payload, catalog: cached };
   }
-  async function prepareDefinitions(refreshId, force) {
+  async function prepareDefinitions(refreshId, force, version) {
     const previous = store.get('collections')?.payload;
-    let version = null;
-    try { version = await client.collectionVersion(); }
-    catch { /* A direct validated RPC read can still provide definitions without a marker. */ }
     if (previous && !force && version !== null && version === previous.definitionCatalog.version
       && now() - Date.parse(previous.fetchedAt) < collectionsMs) {
       return { ...previous, definitionCatalog: { ...previous.definitionCatalog, checkedAt: new Date(now()).toISOString() } };
@@ -133,6 +151,11 @@ function createService({ store, client, settings, now = Date.now, report = () =>
     // Never proceed with additional account reads after an identity/authentication failure.
     const fatal = ['account-mismatch', 'http-401', 'run-miscrits-connect-first', 'connection-changed',
       'credential-integrity-failed', 'invalid-session'].includes(outcomes.core?.error.code);
+    let manifest = { speciesVersion: null, collectionVersion: null };
+    if (!fatal) {
+      try { manifest = await client.manifest(); }
+      catch { /* Time-based and unknown-ID checks remain available. */ }
+    }
     try {
       if (fatal) throw outcomes.core.error;
       const ids = collections.completionIds(await authenticated('playerCollections'));
@@ -143,11 +166,11 @@ function createService({ store, client, settings, now = Date.now, report = () =>
       if (fatal) throw outcomes.core.error;
       const known = new Set(store.get('collections')?.payload?.definitions.map(row => row.collectionId));
       const force = outcomes['player-collections'].payload?.completedCollectionIds.some(id => !known.has(id));
-      outcomes.collections = { payload: await prepareDefinitions(refreshId, force) };
+      outcomes.collections = { payload: await prepareDefinitions(refreshId, force, manifest.collectionVersion) };
     } catch (error) { outcomes.collections = { error }; }
     if (!outcomes.core) {
       try {
-        const prepared = await prepareCore(raw, refreshId, inventoryFetchedAt);
+        const prepared = await prepareCore(raw, refreshId, inventoryFetchedAt, manifest.speciesVersion);
         outcomes.core = { payload: prepared.payload };
         catalog = prepared.catalog;
       } catch (error) { outcomes.core = { error }; }

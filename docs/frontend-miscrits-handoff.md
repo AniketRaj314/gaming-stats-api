@@ -87,6 +87,15 @@ requestRefreshIntervalSeconds, nextRefreshAt, refreshDue and data.
 Inventory routes include the species catalog metadata; collector routes include
 definitionCatalog instead. Version 3.12.0 adds refreshId, lastAttemptSucceeded and
 sync component metadata without changing existing inventory data shapes.
+From 3.13.1 the API checks the species version manifest during every normal
+player refresh. Use `catalog.hash` as the species-cache identity, and
+`catalog.version` for the corresponding upstream manifest version. Version is
+nullable. A manifest update can precede the catalog content, so the API retains
+the previous catalog metadata until the new catalog is validated. Invalidate
+species and joined family caches whenever the returned hash changes, and
+re-read after a due refresh. The Arena rewards response also includes the
+species catalog metadata used to enrich rewards. Collector Mission responses
+continue to use their independent definition catalog.
 Read status before treating an empty list as zero ownership. HTTP 503 means
 unavailable/pending/disabled, 401 means invalid authentication, 404 unknown ID,
 400 invalid ID or unsupported parameters. Stale responses retain the last

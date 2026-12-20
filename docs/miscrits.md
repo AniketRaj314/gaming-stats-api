@@ -6,8 +6,8 @@ configurable background refresh (five minutes by default).
 It does not automate gameplay. Core refresh calls `get_player` once in the normal
 case and joins owned species IDs to independently cached
 https://worldofmiscrits.com/miscrits.json.
-The shared refresh also reads `get_player_collections`, checks the public
-collection-definition version marker and reads `get_collections` when needed.
+The shared refresh also checks the public version manifest, reads
+`get_player_collections`, and reads `get_collections` when needed.
 
 ## Endpoints
 
@@ -59,6 +59,11 @@ Complete response example with illustrative tiers and progress:
   "requestRefreshIntervalSeconds": 300,
   "nextRefreshAt": "2026-12-15T12:05:00.000Z",
   "refreshDue": false,
+  "catalog": {
+    "hash": "sha256-of-species-catalog",
+    "version": 206,
+    "fetchedAt": "2026-12-15T11:55:00.000Z"
+  },
   "data": {
     "daily": {
       "status": "ready",
@@ -188,7 +193,7 @@ Collector endpoints use definitionCatalog in place of the species catalog field.
   "interpretationVersion": 1,
   "catalog": {
     "hash": "sha256-of-actual-public-catalog-bytes",
-    "version": null,
+    "version": 206,
     "fetchedAt": "2026-11-07T12:40:00.000Z"
   },
   "data": {}
@@ -196,13 +201,39 @@ Collector endpoints use definitionCatalog in place of the species catalog field.
 ```
 
 `data` is an array for list/team endpoints and an object for player, snapshot
-and individual detail. Catalog version is null because this implementation uses
-the actual content hash and conditional ETag reads instead of claiming an
-unverified version marker. Catalog and account fetch times differ.
+and individual detail. The catalog hash identifies the actual downloaded
+catalog bytes. The catalog version is the manifest version associated with
+the validated catalog, or null if a version could not be established.
+Catalog and account fetch times differ.
 Every successful refresh recalculates derived data. Failed refreshes keep the
 previous snapshot with its original fetchedAt and status stale. Stale data also
 remains readable after MISCRITS_STALE_HOURS. Requests never wait for upstream
 data: they return the saved snapshot and may start a background refresh.
+
+## Species catalog refresh (3.13.1)
+
+Every player refresh (connection, startup, manual, or request-triggered) checks
+the official [version manifest](https://cdn.worldofmiscrits.com/cache.json) once,
+sharing the request with Collector Mission definitions. A changed
+`miscrits.json` marker triggers an unconditional catalog fetch from
+https://worldofmiscrits.com/miscrits.json, even within the 24-hour revalidation
+interval. The request asks upstream caches to revalidate the response.
+
+The manifest contains version numbers but the catalog itself has no embedded
+version. When a marker advances and the decoded species data is unchanged,
+the previous version, hash, and fetch time are retained. The next normal
+refresh retries the catalog fetch. A network or validation failure also
+preserves the previous catalog. Fresh inventory can still be published against
+that last good catalog. If there is no usable catalog, core refresh fails.
+Catalog updates, including the associated version and derived player and family
+data, are published in the same local transaction. An unchanged legacy catalog
+can retain its null version until a content update is observed.
+
+The existing `MISCRITS_CATALOG_HOURS` interval and unknown owned-species
+check remain independent fallbacks when the manifest is unavailable or
+unchanged. Arena rewards use the same saved species catalog for enrichment and
+now include its `catalog` metadata (null when unavailable). Collector
+Mission routes retain their separate `definitionCatalog` metadata.
 
 ## Refresh on request
 

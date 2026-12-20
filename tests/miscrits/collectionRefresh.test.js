@@ -44,7 +44,7 @@ test('version changes and TTL expiration discover new definitions; cached defini
   expect(client.collections).toHaveBeenCalledTimes(1);
   expect(service.read('collections').fetchedAt).toBe(old.fetchedAt);
   expect(service.read('collections').definitionCatalog.checkedAt).not.toBe(old.definitionCatalog.checkedAt);
-  client.collectionVersion.mockResolvedValue(2);
+  client.manifest.mockResolvedValue({ speciesVersion: null, collectionVersion: 2 });
   client.collections.mockResolvedValue([f.collection(), f.collection({ i: 2, m: [4, 4] })]);
   now += 300000; await service.run();
   expect(read().data.collections).toEqual([{ collectionId: 1, completed: true }, { collectionId: 2, completed: false }]);
@@ -63,7 +63,7 @@ test('an unknown completed ID forces one definitions read, preserves unresolved 
   expect(read().definitionCatalog.hash).toBe(service.read('collections').definitionCatalog.hash);
 });
 test('marker failures fall back to validated definitions with a hash and no invented version', async () => {
-  client.collectionVersion.mockRejectedValue(new Error('offline'));
+  client.manifest.mockRejectedValue(new Error('offline'));
   now += 300000; await service.run();
   expect(service.read('collections')).toMatchObject({ status: 'ready', definitionCatalog: { version: null } });
   expect(client.collections).toHaveBeenCalledTimes(2);
@@ -95,7 +95,7 @@ test('inventory failure retains old inventory while valid completion progresses,
 });
 test('definitions failure retains previous definitions while completion remains independently usable', async () => {
   const old = service.read('collections'); now += 300000;
-  client.collectionVersion.mockResolvedValue(2);
+  client.manifest.mockResolvedValue({ speciesVersion: null, collectionVersion: 2 });
   client.collections.mockResolvedValue([f.collection({ m: ['invalid'] })]);
   client.playerCollections.mockResolvedValue([1, 99]);
   expect(await service.run()).toMatchObject({ ok: false });

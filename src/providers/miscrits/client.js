@@ -2,7 +2,9 @@ const https = require('node:https');
 const { ProviderError } = require('../../shared/providerError');
 const origin = 'https://worldofmiscrits.com';
 const catalogUrl = origin + '/miscrits.json';
+const manifestUrl = 'https://cdn.worldofmiscrits.com/cache.json';
 const userAgent = 'GodotEngine/4.6.stable.custom_build.661f2621f (macOS)';
+const versionNumber = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
 
 // Native HTTPS uses HTTP/1.1. No redirects, insecure TLS, or credential-bearing command lines.
 function request(url, { method = 'GET', headers = {}, body } = {}) {
@@ -56,13 +58,14 @@ function createClient({ transport = request } = {}) {
     playerCollections: token => rpc('get_player_collections', token, Array.isArray, 'invalid-player-collections-payload'),
     dailyArena: token => rpc('get_daily_arena', token, data => Boolean(data?.info), 'invalid-daily-arena-payload'),
     battleArena: token => rpc('get_battle_arena', token, data => Boolean(data?.info), 'invalid-battle-arena-payload'),
-    async collectionVersion() {
-      const data = json(await transport('https://cdn.worldofmiscrits.com/cache.json'));
-      const version = data?.['collections.json'];
-      return Number.isSafeInteger(version) && version >= 0 ? version : null;
+    async manifest() {
+      const data = json(await transport(manifestUrl, { headers: { 'Cache-Control': 'no-cache' } }));
+      return { speciesVersion: versionNumber(data?.['miscrits.json']),
+        collectionVersion: versionNumber(data?.['collections.json']) };
     },
     async catalog(previous, force = false) {
-      const headers = !force && previous?.etag ? { 'If-None-Match': previous.etag } : {};
+      const headers = force ? { 'Cache-Control': 'no-cache' }
+        : previous?.etag ? { 'If-None-Match': previous.etag } : {};
       const response = await transport(catalogUrl, { headers });
       if (response.status === 304 && previous) return { ...previous, checkedAt: Date.now() };
       const rows = json(response);

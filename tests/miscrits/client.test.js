@@ -25,16 +25,16 @@ test('catalog honors conditional requests and a forced unknown-ID refresh', asyn
   expect((await client.catalog(previous)).rows).toEqual([1]);
   await client.catalog(previous,true);
   expect(transport.mock.calls[0][1].headers).toEqual({'If-None-Match':'etag'});
-  expect(transport.mock.calls[1][1].headers).toEqual({});
+  expect(transport.mock.calls[1][1].headers).toEqual({ 'Cache-Control': 'no-cache' });
 });
 test('exposes only fixed collection reads with nested RPC decoding and a public version marker', async () => {
   const transport = jest.fn().mockResolvedValueOnce(response({ payload: JSON.stringify({ success: true, data: '[]' }) }))
     .mockResolvedValueOnce(response({ payload: JSON.stringify({ success: true, data: '[1,2]' }) }))
-    .mockResolvedValueOnce(response({ 'collections.json': 14 }));
+    .mockResolvedValueOnce(response({ 'collections.json': 14, 'miscrits.json': 206 }));
   const client = createClient({ transport });
   expect(await client.collections('access')).toEqual([]);
   expect(await client.playerCollections('access')).toEqual([1, 2]);
-  expect(await client.collectionVersion()).toBe(14);
+  expect(await client.manifest()).toEqual({ collectionVersion: 14, speciesVersion: 206 });
   expect(transport.mock.calls.map(([url]) => url)).toEqual([
     'https://worldofmiscrits.com/v2/rpc/get_collections',
     'https://worldofmiscrits.com/v2/rpc/get_player_collections',
@@ -42,7 +42,7 @@ test('exposes only fixed collection reads with nested RPC decoding and a public 
   for (const [, options] of transport.mock.calls.slice(0, 2)) {
     expect(options).toMatchObject({ method: 'POST', body: '"{}"', headers: { Authorization: 'Bearer access' } });
   }
-  expect(transport.mock.calls[2][1]).toBeUndefined();
+  expect(transport.mock.calls[2][1]).toEqual({ headers: { 'Cache-Control': 'no-cache' } });
   expect(client).not.toHaveProperty('rpc');
 });
 test.each([{}, {success:false,data:'[]'}, {success:true,data:null}, {success:true,data:'null'},
@@ -66,4 +66,13 @@ test('reads fixed Daily and Battle Arena RPCs and rejects application failure', 
   for (const [, options] of transport.mock.calls) {
     expect(options).toMatchObject({ method: 'POST', body: '"{}"', headers: { Authorization: 'Bearer access' } });
   }
+});
+
+test('validates species and collection manifest markers independently', async () => {
+  const transport = jest.fn()
+    .mockResolvedValueOnce(response({ 'miscrits.json': 206, 'collections.json': '14' }))
+    .mockResolvedValueOnce(response({ 'miscrits.json': -1, 'collections.json': 14 }));
+  const client = createClient({ transport });
+  await expect(client.manifest()).resolves.toEqual({ speciesVersion: 206, collectionVersion: null });
+  await expect(client.manifest()).resolves.toEqual({ speciesVersion: null, collectionVersion: 14 });
 });

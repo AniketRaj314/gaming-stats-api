@@ -92,8 +92,8 @@ function createArena({ store, authenticated, acceptsAccount, now, report, refres
     const rows = readRows(state);
     const at = now();
     const available = rows.some(({ row }) => Date.parse(row?.payload?.resetsAt) > at);
-    const catalog = available ? store.getCatalog(['species']).get('species')?.payload?.rows : null;
-    const species = new Map((catalog ?? []).map(value => [value.id, value]));
+    const catalog = available ? store.getCatalog(['species']).get('species')?.payload : null;
+    const species = new Map((catalog?.rows ?? []).map(value => [value.id, value]));
     const data = Object.fromEntries(rows.map(({ name, row }) => {
       const current = Date.parse(row?.payload?.resetsAt) > at ? row.payload : null;
       const status = current ? (row.status !== 'ready' || eligible(row, at) ? 'stale' : 'ready')
@@ -111,7 +111,9 @@ function createArena({ store, authenticated, acceptsAccount, now, report, refres
     return { schemaVersion: 1, interpretationVersion: 1, provider: 'miscrits', accountRef: 'owner',
       canonicalGameId: 'steam-3628960', status, refreshMode: 'on-request',
       requestRefreshIntervalSeconds: refreshMs / 1000, nextRefreshAt: iso(next),
-      refreshDue: next !== null && next <= at, data };
+      refreshDue: next !== null && next <= at,
+      catalog: catalog ? { hash: catalog.hash, version: catalog.version ?? null, fetchedAt: catalog.fetchedAt ?? null } : null,
+      data };
   }
 
   async function fetchTrack(track, previous) {

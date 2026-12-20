@@ -13,6 +13,6 @@ const player = overrides => ({ user_id:'owner-id',username:'owner',email:'privat
   steam:'private-steam',avatar:'private-avatar',battle:'private-battle',
   gold:10,level:40,team_order:[101],miscrits:[owned()],...overrides });
 const collection = overrides => ({ i: 1, n: 'Example Mission', m: [1, 2, 3], rt: 'currency', ri: 'platinum', q: 10, ...overrides });
-const collectionClient = () => ({ collectionVersion: jest.fn().mockResolvedValue(1),
+const collectionClient = () => ({ manifest: jest.fn().mockResolvedValue({ speciesVersion: null, collectionVersion: 1 }),
   collections: jest.fn().mockResolvedValue([collection()]), playerCollections: jest.fn().mockResolvedValue([1]) });
 module.exports = { species, owned, player, collection, collectionClient };
